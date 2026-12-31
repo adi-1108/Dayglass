@@ -1,0 +1,97 @@
+namespace dayglass
+
+test "drops groups, invalid IDs and duplicate targets" {
+    let list = devices("{\"deviceType\":\"Display\",\"displayID\":\"1\",\"name\":\"Main\",\"UUID\":\"A\"},{\"deviceType\":\"DisplayGroup\",\"name\":\"All\"},{\"deviceType\":\"Display\",\"displayID\":\"0\",\"name\":\"Gone\"},{\"deviceType\":\"Display\",\"displayID\":\"1\",\"name\":\"Other\"}")
+    assert list.len() == 1
+    assert list[0].name == "Main"
+    assert list[0].uid == "A"
+    assert devices("broken").is_empty()
+}
+
+test "readings preserve neutral and negative contrast without inventing unsupported values" {
+    assert read_value("contrast", "-0.12") == -12
+    assert read_value("contrast", "0.0") == 0
+    assert read_value("brightness", "0.685") == 69
+    assert read_value("softwareBrightness", "0.73") == 27
+    assert read_value("inverted", "on") == 1
+    assert read_value("mute", "off") == 0
+    assert read_value("brightness", "nan") == missing()
+    assert read_value("contrast", "Pro required.") == missing()
+    assert read_value("unknown", "0.5") == missing()
+}
+
+test "relative changes clamp separately and skip unreachable or unsupported screens" {
+    let changes = plan(Request {
+        panels: [
+            Panel { id: "1", levels: [Level { key: "brightness", value: 91 }] }
+            Panel { id: "2", levels: [Level { key: "brightness", value: 32 }] }
+            Panel { id: "3", levels: [] }
+            Panel { id: "0", levels: [Level { key: "brightness", value: 2 }] }
+        ]
+        requested: [Level { key: "brightness", value: 12 }]
+        relative: true
+    })
+    assert changes.len() == 2
+    assert changes[0].value == 100
+    assert changes[0].before == 91
+    assert changes[1].value == 44
+    assert changes[1].wire == "0.44"
+}
+
+test "never sends a blackout or unrelated settings through a preset" {
+    let changes = plan(Request {
+        panels: [Panel { id: "1", levels: [
+            Level { key: "brightness", value: 60 }
+            Level { key: "softwareBrightness", value: 0 }
+            Level { key: "contrast", value: 0 }
+        ] }]
+        requested: [
+            Level { key: "brightness", value: -500 }
+            Level { key: "softwareBrightness", value: 100 }
+            Level { key: "contrast", value: -5 }
+            Level { key: "power", value: 0 }
+        ]
+    })
+    assert changes.len() == 3
+    assert changes[0].wire == "0.05"
+    assert changes[1].wire == "0.20"
+    assert changes[2].wire == "-0.05"
+    assert wire_value("autoBrightness", 1) == "on"
+}
+
+test "mode numbers stay paired with scale and refresh rate" {
+    let list = modes("54 - 1512x982 HiDPI ProMotion 10bpc Current Default Native \n55 - 1512x982 HiDPI 59.94Hz 10bpc\nnoise\n0 - 960x600 60Hz 8bpc")
+    assert list.len() == 3
+    assert list[0].preferred && list[0].retina && list[0].number == 54
+    assert list[1].rate == "59.94Hz"
+    assert !list[2].retina && list[2].number == 0
+}
+
+test "weekly calendar wraps midnight, honors disabled rules and excludes other weekdays" {
+    let rules: Vec<Rule> = [
+        Rule { id: "morning", days: [1, 2, 3, 4, 5], minute: 480, enabled: true }
+        Rule { id: "off", days: [0], minute: 0, enabled: false }
+        Rule { id: "weekend", days: [0, 6], minute: 1380, enabled: true }
+    ]
+    let upcoming = schedule(Calendar { day: 0, minute: 1380, rules })
+    assert upcoming.len() == 2
+    assert upcoming[0].id == "weekend" && upcoming[0].after == 0
+    assert upcoming[1].after == 540
+}
+
+test "invalid identifiers and out-of-range scheduling input never produce work" {
+    assert !valid_id("0") && !valid_id("-1") && !valid_id("1 2")
+    assert !valid_id("00000") && !valid_id("") && !valid_id("001")
+    assert schedule(Calendar { day: 7, minute: 300, rules: [] }).is_empty()
+    assert process(2, "not JSON") == ""
+}
+
+test "factory scenes stay within limits and roundtrip" {
+    let scenes = std.json.decode<Vec<Scene>>(process(0, ""))?
+    assert scenes.len() == 4
+    for scene in scenes {
+        for level in scene.levels {
+            assert read_value(level.key, wire_value(level.key, level.value)) == level.value
+        }
+    }
+}

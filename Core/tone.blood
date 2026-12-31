@@ -1,0 +1,21 @@
+namespace dayglass
+
+/// One calibrated channel, supplied by Core Graphics. Read a fixed reference
+/// ramp so that repeated gestures never compound previous transformations.
+pub fn transform(base: [f32], mut output: [f32], gain: f32, contrast: f32, inverted: bool) -> bool {
+    let count = base.len()
+    if count < 2 || count > 65536 || output.len() != count { return false }
+    if !(gain >= 0.05 && gain <= 1.0 && contrast >= -0.9 && contrast <= 0.9) { return false }
+    for i in 0..count {
+        let index = if inverted { count - 1 - i } else { i }
+        let v = base[index]
+        let adjusted = if contrast == 0.0 { v } else { (v - 0.5) * (1.0 + contrast) + 0.5 }
+        output[i] = std.num.clamp(adjusted, 0.0, 1.0) * gain
+    }
+    true
+}
+
+@export("dg_tone")
+pub fn tone(base: [f32], mut output: [f32], gain: f32, contrast: f32, inverted: bool) -> bool {
+    transform(base, mut output, gain, contrast, inverted)
+}

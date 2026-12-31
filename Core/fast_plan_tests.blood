@@ -1,0 +1,47 @@
+namespace dayglass
+
+@budget(max_heap_allocs: 0)
+priv fn planned(rows: [i64], requested: [i64], relative: bool, mut out: [i64]) -> u64 {
+    plan_rows(rows, requested, relative, mut out)
+}
+
+priv fn packed(text: str) -> i64 {
+    let word: i64 = 0
+    for i in 0..text.len() { word += text.byte(i).to_i64() << (8 * i).to_i64() }
+    word
+}
+
+test "fast plan clamps relative steps per panel, packs wires and never allocates" {
+    // brightness 91 and 32, with an unrequested contrast between them.
+    let rows: [i64; 9] = [0, 0, 91, 0, 2, 5, 1, 0, 32]
+    let out: [i64; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    assert planned(rows, [0, 12], true, mut out) == 2
+    assert out[0] == 0 && out[1] == 100 && out[2] == packed("1.00")
+    assert out[3] == 2 && out[4] == 44 && out[5] == packed("0.44")
+}
+
+test "fast plan skips repeats, unknown codes, unread values and no-ops" {
+    let rows: [i64; 15] = [0, 0, 60, 0, 2, -1000, 0, 5, 1, 0, 99, 3, 0, 4, 0]
+    let out: [i64; 15] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let wanted: [i64; 14] = [0, -500, 0, 80, 2, 10, 5, 1, 99, 4, -1, 4, 4, 9]
+    assert planned(rows, wanted, false, mut out) == 2
+    assert out[0] == 0 && out[1] == 5 && out[2] == packed("0.05")
+    assert out[3] == 4 && out[4] == 1 && out[5] == packed("on")
+}
+
+test "fast plan falls through to a later duplicate reading like the reference" {
+    let rows: [i64; 9] = [0, 0, 50, 0, 0, 40, 0, 0, 30]
+    let out: [i64; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    assert planned(rows, [0, 50], false, mut out) == 1
+    assert out[0] == 1 && out[1] == 50
+}
+
+test "fast plan refuses malformed shapes before writing" {
+    let out: [i64; 3] = [7, 7, 7]
+    let small: [i64; 2] = [7, 7]
+    assert planned([0, 0], [0, 10], false, mut out) == refused()
+    assert planned([0, 0, 50], [0], false, mut out) == refused()
+    assert planned([0, 0, 50], [0, 10], false, mut small) == refused()
+    assert planned(Vec.filled<i64>(387, 0), [0, 10], false, mut out) == refused()
+    assert out[0] == 7 && small[0] == 7
+}

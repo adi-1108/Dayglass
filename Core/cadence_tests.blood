@@ -1,0 +1,16 @@
+namespace dayglass
+
+test "matches cinema and fractional playback without changing resolution, scale or depth" {
+    let list = modes("10 - 1512x982 HiDPI ProMotion 10bpc\n11 - 1512x982 HiDPI 59.94Hz 10bpc\n12 - 1512x982 HiDPI 48Hz 10bpc\n13 - 1512x982 HiDPI 47.95Hz 10bpc\n14 - 1920x1080 HiDPI 50Hz 10bpc\n15 - 1512x982 50Hz 10bpc\n16 - 1512x982 HiDPI 50Hz 8bpc")
+    let picks = matches(Playback { current: 10, choices: list })
+    assert picks.len() == 4
+    assert picks[0].fps == "23.976" && picks[0].number == 13
+    assert picks[1].fps == "24" && picks[1].number == 12
+    assert picks[2].fps == "29.97" && picks[2].number == 11
+    assert picks[3].fps == "59.94" && picks[3].number == 11
+}
+
+test "never guesses a fixed rate for an adaptive-only panel" {
+    let list = modes("0 - 1920x1080 HiDPI ProMotion 10bpc")
+    assert matches(Playback { current: 0, choices: list }).is_empty()
+}

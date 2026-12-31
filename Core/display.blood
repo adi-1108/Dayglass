@@ -1,0 +1,76 @@
+namespace dayglass
+
+@derive(std.Json)
+pub struct Device { id: str, uid: str, name: str }
+
+@derive(std.Json)
+pub struct Mode {
+    number: u64
+    size: str
+    rate: str
+    retina: bool
+    preferred: bool
+    depth: str
+}
+
+pub fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 10 || id.starts_with("0") { return false }
+    let n = std.num.parse_u64(id) ?? return false
+    n <= 4294967295 && "$n" == id
+}
+
+/// Accept saved inventories and comma-separated records. Never treat
+/// a display group, virtual screen definition or disconnected record as a panel.
+pub fn devices(raw: str) -> Vec<Device> {
+    let out: Vec<Device> = []
+    let trimmed = raw.trim()
+    let text = if trimmed.starts_with("[") { trimmed } else { "[$trimmed]" }
+    let items = std.json.Cursor.new(text)
+    let seen: Set<str> = Set.new()
+    loop {
+        let record = items.next_elem() ?? return []
+        let .Some(row) = record else { break }
+        let kind = row.str_or("deviceType", "") ?? continue
+        let id = row.str_or("displayID", "") ?? continue
+        if kind != "Display" || !valid_id(id) || !seen.insert(id.clone()) { continue }
+        let uid = row.str_or("UUID", "") ?? ""
+        let name = row.str_or("name", "Display $id") ?? "Display $id"
+        out.push(Device { id, name, uid })
+    }
+    out
+}
+
+priv fn valid_size(label: str) -> bool {
+    let parts = label.split("x")
+    if parts.len() != 2 { return false }
+    for part in parts {
+        let n = std.num.parse_u64(part) ?? return false
+        if n == 0 || n > 100000 { return false }
+    }
+    true
+}
+
+/// Keep the original mode number. Width alone cannot distinguish scale,
+/// fractional refresh rates, bit depth and adaptive modes.
+pub fn modes(raw: str) -> Vec<Mode> {
+    let out: Vec<Mode> = []
+    let seen: Set<u64> = Set.new()
+    for line in raw.lines() {
+        let words = std.text.words_views(line)
+        if words.len() < 4 || words[1] != "-" || !valid_size(words[2]) { continue }
+        let number = std.num.parse_u64(words[0]) ?? continue
+        if !seen.insert(number) { continue }
+        let rate = ""
+        let depth = ""
+        let retina = false
+        let preferred = false
+        for word in words {
+            if word == "HiDPI" { retina = true }
+            if word == "Default" { preferred = true }
+            if word.ends_with("Hz") || word == "ProMotion" { rate = word.to_owned() }
+            if word.ends_with("bpc") { depth = word.to_owned() }
+        }
+        out.push(Mode { number, size: words[2].to_owned(), rate, retina, preferred, depth })
+    }
+    out
+}

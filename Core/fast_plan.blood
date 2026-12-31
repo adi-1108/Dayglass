@@ -1,0 +1,66 @@
+namespace dayglass
+
+// A numeric form of plan() for slider and scene changes. Limits and wire text
+// still come from bounded() and wire_value(), so both paths share one policy.
+//
+// rows:      [panel, key code, value] with each panel's rows adjacent
+// requested: [key code, value]
+// out:       [row, new value, wire text packed low byte first]
+
+/// Returned instead of a count when a caller breaks the shape above.
+pub fn refused() -> u64 { std.u64.MAX }
+
+priv fn key_name(code: i64) -> str {
+    match code {
+        0 => "brightness",
+        1 => "softwareBrightness",
+        2 => "contrast",
+        3 => "volume",
+        4 => "autoBrightness",
+        5 => "inverted",
+        6 => "mute",
+        7 => "suspendImageAdjustments",
+        _ => "",
+    }
+}
+
+/// Each row yields at most one change, so `out` as long as `rows` always fits.
+pub fn plan_rows(rows: [i64], requested: [i64], relative: bool, mut out: [i64]) -> u64 {
+    if rows.len() > 384 || rows.len() % 3 != 0 { return refused() }
+    if requested.len() > 32 || requested.len() % 2 != 0 || out.len() < rows.len() { return refused() }
+    let count: u64 = 0
+    let start: u64 = 0
+    while start < rows.len() {
+        let end = start + 3
+        while end < rows.len() && rows[end] == rows[start] { end += 3 }
+        let seen: [bool; 8] = [false, false, false, false, false, false, false, false]
+        for r in 0..requested.len() / 2 {
+            let code = requested[r * 2]
+            if code < 0 || code > 7 || seen[code.to_u64()] { continue }
+            seen[code.to_u64()] = true
+            let step = std.num.clamp(requested[r * 2 + 1], -1000, 1000)
+            let key = key_name(code)
+            for i in start / 3..end / 3 {
+                let before = rows[i * 3 + 2]
+                if rows[i * 3 + 1] != code || before < -90 || before > 100 { continue }
+                let value = bounded(key, if relative { before + step } else { step })
+                if value == missing() || value == before { continue }
+                let text = wire_value(key, value)
+                let wire: i64 = 0
+                for b in 0..text.len() { wire += text.byte(b).to_i64() << (8 * b).to_i64() }
+                out[count * 3] = i.to_i64()
+                out[count * 3 + 1] = value
+                out[count * 3 + 2] = wire
+                count += 1
+                break
+            }
+        }
+        start = end
+    }
+    count
+}
+
+@export("dg_plan")
+pub fn fast_plan(rows: [i64], requested: [i64], relative: bool, mut output: [i64]) -> u64 {
+    plan_rows(rows, requested, relative, mut output)
+}

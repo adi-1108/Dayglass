@@ -1,0 +1,33 @@
+namespace dayglass
+
+// Sunday is 0, Saturday is 6. Day and minute are local civil time so the
+// host can reschedule on wake, clock adjustments and time zone changes.
+@derive(std.Json)
+pub struct Rule { id: str, minute: u64, days: Vec<u64>, enabled: bool }
+
+@derive(std.Json)
+pub struct Calendar { day: u64, minute: u64, rules: Vec<Rule> }
+
+@derive(std.Json)
+pub struct Occurrence { id: str, after: u64 }
+
+pub fn schedule(clock: Calendar) -> Vec<Occurrence> {
+    let out: Vec<Occurrence> = []
+    if clock.day >= 7 || clock.minute >= 1440 { return out }
+    for rule in clock.rules {
+        if !rule.enabled || rule.minute >= 1440 { continue }
+        let nearest: u64 = 10080
+        for day in rule.days {
+            if day >= 7 { continue }
+            let delta = (10080 + day * 1440 + rule.minute - clock.day * 1440 - clock.minute) % 10080
+            nearest = std.num.min(nearest, delta)
+        }
+        if nearest < 10080 { out.push(Occurrence { id: rule.id.clone(), after: nearest }) }
+    }
+    out.sort_by { a, b =>
+        if a.after < b.after { return .Less }
+        if a.after > b.after { return .Greater }
+        .Equal
+    }
+    out
+}

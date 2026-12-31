@@ -1,0 +1,27 @@
+namespace dayglass
+
+/// Pure operations. The UI owns the main thread, transport and storage.
+pub fn process(op: u64, data: str) -> str {
+    match op {
+        0 => std.json.encode(factory()),
+        1 => std.json.encode(readings(std.json.decode<Vec<Reading>>(data) ?? return "")),
+        2 => std.json.encode(plan(std.json.decode<Request>(data) ?? return "")),
+        3 => std.json.encode(modes(data)),
+        4 => std.json.encode(schedule(std.json.decode<Calendar>(data) ?? return "")),
+        5 => std.json.encode(devices(data)),
+        6 => std.json.encode(matches(std.json.decode<Playback>(data) ?? return "")),
+        _ => "",
+    }
+}
+
+/// No shared allocations across the ABI. A short buffer returns the required length.
+@export("dg_process")
+pub fn dispatch(op: u64, input: [u8], mut output: [u8]) -> u64 {
+    if input.len() > 1048576 { return 0 }
+    let data = std.text.from_utf8_slice(input) ?? return 0
+    let answer = process(op, data)
+    if answer.len() <= output.len() {
+        for i in 0..answer.len() { output[i] = answer.byte(i) }
+    }
+    answer.len()
+}
